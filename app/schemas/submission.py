@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.field import FieldResponse
+from app.schemas.conditional_rule import ConditionalRuleResponse
 
 
 class SubmissionCreate(BaseModel):
@@ -18,6 +19,7 @@ class PublicFormResponse(BaseModel):
     description: str | None
     version_number: int
     fields: list[FieldResponse]
+    rules: list[ConditionalRuleResponse] = Field(default_factory=list)
 
 
 class SubmissionResult(BaseModel):

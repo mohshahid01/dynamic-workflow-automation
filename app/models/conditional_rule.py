@@ -24,11 +24,11 @@ class ConditionalRule(Base):
     __table_args__ = (
         CheckConstraint(
             "operator IN ('equals', 'not_equals', 'contains', "
-            "'greater_than', 'less_than')",
+            "'greater_than', 'less_than', 'is_empty')",
             name="check_conditional_operator"
         ),
         CheckConstraint(
-            "action IN ('show', 'hide', 'enable', 'disable')",
+            "action IN ('show', 'hide', 'enable', 'disable', 'require')",
             name="check_conditional_action"
         ),
     )

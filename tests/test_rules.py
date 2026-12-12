@@ -166,6 +166,7 @@ def test_fields_without_rules_are_visible_and_enabled():
     assert result[field_id] == {
         "visible": True,
         "enabled": True,
+        "required": False,
     }
 
 
@@ -346,3 +347,40 @@ def test_rule_rejects_non_numeric_comparison(client, auth_headers):
     )
 
     assert response.status_code == 422
+
+
+
+def test_is_empty_operator():
+    assert evaluate_condition(None, "is_empty", "") is True
+    assert evaluate_condition("", "is_empty", "") is True
+    assert evaluate_condition("   ", "is_empty", "") is True
+    assert evaluate_condition([], "is_empty", "") is True
+    assert evaluate_condition("Python", "is_empty", "") is False
+
+
+def test_require_rule():
+    trigger = uuid4()
+    target = uuid4()
+    rule = make_rule(trigger, target, "equals", "experienced", "require")
+
+    result = evaluate_field_states(
+        {trigger, target},
+        [rule],
+        {trigger: "experienced"},
+    )
+
+    assert result[target]["required"] is True
+
+
+def test_require_rule_does_not_match():
+    trigger = uuid4()
+    target = uuid4()
+    rule = make_rule(trigger, target, "equals", "experienced", "require")
+
+    result = evaluate_field_states(
+        {trigger, target},
+        [rule],
+        {trigger: "fresher"},
+    )
+
+    assert result[target]["required"] is False

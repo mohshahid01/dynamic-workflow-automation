@@ -51,6 +51,159 @@ export default function ResponsesDashboard({ formId, token }) {
     return new Date(value).toLocaleString()
   }
 
+  function getAnalytics() {
+    const completionTimes = responses
+      .map(response => response.completion_time_seconds)
+      .filter(value =>
+        typeof value === 'number' &&
+        Number.isFinite(value) &&
+        value >= 0
+      )
+
+    const averageCompletion = completionTimes.length
+      ? Math.round(
+          completionTimes.reduce((sum, value) => sum + value, 0) /
+          completionTimes.length
+        )
+      : null
+
+    const latestSubmission = responses.reduce((latest, response) => {
+      const current = new Date(response.submitted_at)
+
+      if (Number.isNaN(current.getTime())) return latest
+
+      return !latest || current > latest ? current : latest
+    }, null)
+
+    function dateKey(date) {
+      return [
+        date.getFullYear(),
+        String(date.getMonth() + 1).padStart(2, '0'),
+        String(date.getDate()).padStart(2, '0'),
+      ].join('-')
+    }
+
+    const today = new Date()
+    today.setHours(0, 0, 0, 0)
+
+    const activity = Array.from({ length: 7 }, (_, index) => {
+      const date = new Date(today)
+      date.setDate(today.getDate() - (6 - index))
+
+      const key = dateKey(date)
+
+      const count = responses.filter(response => {
+        const submitted = new Date(response.submitted_at)
+
+        return (
+          !Number.isNaN(submitted.getTime()) &&
+          dateKey(submitted) === key
+        )
+      }).length
+
+      return {
+        label: date.toLocaleDateString(undefined, { weekday: 'short' }),
+        date: key,
+        count,
+      }
+    })
+
+    const maxActivity = Math.max(
+      1,
+      ...activity.map(day => day.count)
+    )
+
+    return {
+      total: responses.length,
+      averageCompletion,
+      latestSubmission,
+      completionRecorded: completionTimes.length,
+      activity,
+      maxActivity,
+    }
+  }
+
+  const analytics = getAnalytics()
+
+  function exportCSV() {
+    if (!responses.length) return
+
+    const fieldMap = new Map()
+
+    responses.forEach(response => {
+      response.answers.forEach(answer => {
+        if (!fieldMap.has(answer.field_id)) {
+          fieldMap.set(answer.field_id, answer.field_label)
+        }
+      })
+    })
+
+    const fields = Array.from(fieldMap.entries())
+
+    const headers = [
+      'Response ID',
+      'Submitted At',
+      'Completion Time (seconds)',
+      ...fields.map(([, label]) => label),
+    ]
+
+    function escapeCSV(value) {
+      let text = ''
+
+      if (value === null || value === undefined) {
+        text = ''
+      } else if (Array.isArray(value)) {
+        text = value.join(', ')
+      } else if (typeof value === 'object') {
+        text = JSON.stringify(value)
+      } else {
+        text = String(value)
+      }
+
+      return '"' + text.replace(/"/g, '""') + '"'
+    }
+
+    const rows = responses.map(response => {
+      const answerMap = new Map(
+        response.answers.map(answer => [
+          answer.field_id,
+          answer.value,
+        ])
+      )
+
+      return [
+        response.response_id,
+        response.submitted_at,
+        response.completion_time_seconds ?? '',
+        ...fields.map(([fieldId]) => answerMap.get(fieldId) ?? ''),
+      ]
+    })
+
+    const csv = [
+      headers,
+      ...rows,
+    ].map(row => row.map(escapeCSV).join(',')).join('\r\n')
+
+    const blob = new Blob(
+      ['\uFEFF' + csv],
+      { type: 'text/csv;charset=utf-8;' }
+    )
+
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+
+    link.href = url
+    link.download = `form-responses-${formId}-${new Date()
+      .toISOString()
+      .slice(0, 10)}.csv`
+
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+
+    URL.revokeObjectURL(url)
+  }
+
   function formatValue(value) {
     if (value === null || value === undefined || value === '') {
       return '—'
@@ -69,8 +222,86 @@ export default function ResponsesDashboard({ formId, token }) {
           <h2>Form Responses</h2>
           <span>{responses.length} submissions received</span>
         </div>
-        <span className="status published">Responses</span>
+        <div className="response-header-actions">
+          <button
+            type="button"
+            className="primary-btn"
+            onClick={exportCSV}
+            disabled={loading || responses.length === 0}
+          >
+            ↓ Export CSV
+          </button>
+          <span className="status published">Responses</span>
+        </div>
       </div>
+
+      {!loading && !error && responses.length > 0 && (
+        <section className="response-analytics">
+          <div className="analytics-stats">
+            <article className="analytics-card">
+              <span>Total submissions</span>
+              <strong>{analytics.total}</strong>
+            </article>
+
+            <article className="analytics-card">
+              <span>Average completion time</span>
+              <strong>
+                {analytics.averageCompletion === null
+                  ? 'N/A'
+                  : `${analytics.averageCompletion}s`}
+              </strong>
+              <small>
+                Based on {analytics.completionRecorded} recorded responses
+              </small>
+            </article>
+
+            <article className="analytics-card">
+              <span>Latest submission</span>
+              <strong className="analytics-date">
+                {analytics.latestSubmission
+                  ? analytics.latestSubmission.toLocaleDateString()
+                  : 'N/A'}
+              </strong>
+            </article>
+          </div>
+
+          <div className="activity-panel">
+            <div className="section-heading">
+              <div>
+                <h3>Submission activity</h3>
+                <span>Last seven days</span>
+              </div>
+              <strong>
+                {analytics.activity.reduce(
+                  (sum, day) => sum + day.count,
+                  0
+                )} submissions
+              </strong>
+            </div>
+
+            <div className="activity-chart">
+              {analytics.activity.map(day => (
+                <div className="activity-column" key={day.date}>
+                  <strong>{day.count}</strong>
+                  <div className="activity-bar-area">
+                    <div
+                      className="activity-bar"
+                      style={{
+                        height: `${Math.max(
+                          6,
+                          (day.count / analytics.maxActivity) * 100
+                        )}%`,
+                      }}
+                      title={`${day.date}: ${day.count} submissions`}
+                    />
+                  </div>
+                  <span>{day.label}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
 
       {loading && (
         <p className="empty-state">Loading responses...</p>

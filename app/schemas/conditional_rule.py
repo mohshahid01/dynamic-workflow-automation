@@ -10,6 +10,7 @@ RuleOperator = Literal[
     "contains",
     "greater_than",
     "less_than",
+    "is_empty",
 ]
 
 RuleAction = Literal[
@@ -17,13 +18,14 @@ RuleAction = Literal[
     "hide",
     "enable",
     "disable",
+    "require",
 ]
 
 
 class ConditionalRuleCreate(BaseModel):
     trigger_field_id: UUID
     operator: RuleOperator
-    comparison_value: str = Field(min_length=1, max_length=1000)
+    comparison_value: str = Field(default="", max_length=1000)
     target_field_id: UUID
     action: RuleAction
 
@@ -31,6 +33,9 @@ class ConditionalRuleCreate(BaseModel):
     def validate_fields(self):
         if self.trigger_field_id == self.target_field_id:
             raise ValueError("Trigger and target fields must be different")
+
+        if self.operator != "is_empty" and not self.comparison_value.strip():
+            raise ValueError("comparison_value cannot be empty for this operator")
 
         if self.operator in {"greater_than", "less_than"}:
             try:

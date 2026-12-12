@@ -2,6 +2,127 @@ import { useEffect, useState } from 'react'
 
 const API = '/api'
 
+function isEmptyValue(value) {
+  return (
+    value === null ||
+    value === undefined ||
+    (typeof value === 'string' && value.trim() === '') ||
+    (Array.isArray(value) && value.length === 0)
+  )
+}
+
+function matchesRule(rule, answers) {
+  const value = answers[rule.trigger_field_id]
+  const comparison = rule.comparison_value ?? ''
+
+  if (rule.operator === 'is_empty') {
+    return isEmptyValue(value)
+  }
+
+  // Match backend behavior: other operators do not match empty values.
+  if (isEmptyValue(value)) {
+    return false
+  }
+
+  switch (rule.operator) {
+    case 'equals':
+      return String(value) === String(comparison)
+
+    case 'not_equals':
+      return String(value) !== String(comparison)
+
+    case 'contains':
+      if (Array.isArray(value)) {
+        return value.includes(comparison)
+      }
+
+      return String(value).includes(String(comparison))
+
+    case 'greater_than': {
+      const actual = Number(value)
+      const expected = Number(comparison)
+
+      return (
+        Number.isFinite(actual) &&
+        Number.isFinite(expected) &&
+        actual > expected
+      )
+    }
+
+    case 'less_than': {
+      const actual = Number(value)
+      const expected = Number(comparison)
+
+      return (
+        Number.isFinite(actual) &&
+        Number.isFinite(expected) &&
+        actual < expected
+      )
+    }
+
+    default:
+      return false
+  }
+}
+
+function calculateFieldStates(fields, rules, answers) {
+  const states = {}
+
+  for (const field of fields) {
+    const fieldId = String(field.id)
+
+    states[fieldId] = {
+      visible: true,
+      enabled: true,
+      required: false,
+    }
+
+    const targetRules = rules.filter(
+      rule => String(rule.target_field_id) === fieldId,
+    )
+
+    const matchingRules = targetRules.filter(
+      rule => matchesRule(rule, answers),
+    )
+
+    const showRules = targetRules.filter(rule => rule.action === 'show')
+    const hideRules = matchingRules.filter(rule => rule.action === 'hide')
+    const enableRules = targetRules.filter(rule => rule.action === 'enable')
+    const disableRules = matchingRules.filter(
+      rule => rule.action === 'disable',
+    )
+    const requireRules = matchingRules.filter(
+      rule => rule.action === 'require',
+    )
+
+    if (showRules.length > 0) {
+      states[fieldId].visible = showRules.some(rule =>
+        matchingRules.includes(rule),
+      )
+    }
+
+    if (hideRules.length > 0) {
+      states[fieldId].visible = false
+    }
+
+    if (enableRules.length > 0) {
+      states[fieldId].enabled = enableRules.some(rule =>
+        matchingRules.includes(rule),
+      )
+    }
+
+    if (disableRules.length > 0) {
+      states[fieldId].enabled = false
+    }
+
+    if (requireRules.length > 0) {
+      states[fieldId].required = true
+    }
+  }
+
+  return states
+}
+
 export default function PublicForm({ slug }) {
   const [form, setForm] = useState(null)
   const [answers, setAnswers] = useState({})
@@ -38,18 +159,38 @@ export default function PublicForm({ slug }) {
     }))
   }
 
+  const fields = form?.fields || []
+  const rules = form?.rules || []
+
+  // Re-evaluated whenever answers or the loaded form changes.
+  const fieldStates = calculateFieldStates(fields, rules, answers)
+
   async function submitForm(event) {
     event.preventDefault()
     setSubmitting(true)
     setError('')
 
     try {
+      // Only submit fields that are currently visible and enabled.
+      const filteredAnswers = {}
+
+      for (const field of fields) {
+        const fieldId = String(field.id)
+        const state = fieldStates[fieldId]
+
+        if (state?.visible && state?.enabled) {
+          if (Object.prototype.hasOwnProperty.call(answers, fieldId)) {
+            filteredAnswers[fieldId] = answers[fieldId]
+          }
+        }
+      }
+
       const response = await fetch(
         `${API}/public/forms/${slug}/submissions`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ answers }),
+          body: JSON.stringify({ answers: filteredAnswers }),
         },
       )
 
@@ -94,14 +235,19 @@ export default function PublicForm({ slug }) {
     )
   }
 
-  function renderField(field) {
-    const value = answers[field.id]
+  function renderField(field, state) {
+    const fieldId = String(field.id)
+    const value = answers[fieldId]
+    const required = (field.is_required || state.required) && state.enabled
+    const disabled = !state.enabled
+
     const common = {
-      id: field.id,
-      required: field.is_required,
+      id: fieldId,
+      required,
+      disabled,
       placeholder: field.placeholder || '',
       value: value ?? '',
-      onChange: event => updateAnswer(field.id, event.target.value),
+      onChange: event => updateAnswer(fieldId, event.target.value),
     }
 
     switch (field.field_type) {
@@ -156,11 +302,12 @@ export default function PublicForm({ slug }) {
               <label key={option.id} className="public-choice">
                 <input
                   type="radio"
-                  name={field.id}
+                  name={fieldId}
                   value={option.option_value}
-                  required={field.is_required && !value}
+                  required={required && !value}
+                  disabled={disabled}
                   checked={value === option.option_value}
-                  onChange={() => updateAnswer(field.id, option.option_value)}
+                  onChange={() => updateAnswer(fieldId, option.option_value)}
                 />
                 {option.option_label}
               </label>
@@ -168,31 +315,31 @@ export default function PublicForm({ slug }) {
           </div>
         )
 
-      case 'checkbox':
+      case 'checkbox': {
+        const selected = Array.isArray(value) ? value : []
+
         return (
           <div className="public-choice-list">
-            {field.options.map(option => {
-              const selected = Array.isArray(value) ? value : []
+            {field.options.map((option, index) => (
+              <label key={option.id} className="public-choice">
+                <input
+                  type="checkbox"
+                  checked={selected.includes(option.option_value)}
+                  disabled={disabled}
+                  onChange={event => {
+                    const next = event.target.checked
+                      ? [...selected, option.option_value]
+                      : selected.filter(item => item !== option.option_value)
 
-              return (
-                <label key={option.id} className="public-choice">
-                  <input
-                    type="checkbox"
-                    checked={selected.includes(option.option_value)}
-                    onChange={event => {
-                      const next = event.target.checked
-                        ? [...selected, option.option_value]
-                        : selected.filter(item => item !== option.option_value)
-
-                      updateAnswer(field.id, next)
-                    }}
-                  />
-                  {option.option_label}
-                </label>
-              )
-            })}
+                    updateAnswer(fieldId, next)
+                  }}
+                />
+                {option.option_label}
+              </label>
+            ))}
           </div>
         )
+      }
 
       default:
         return <input {...common} type="text" />
@@ -213,15 +360,28 @@ export default function PublicForm({ slug }) {
         {error && <div className="alert error">{error}</div>}
 
         <form onSubmit={submitForm}>
-          {form.fields.map(field => (
-            <div className="public-field" key={field.id}>
-              <label htmlFor={field.id}>
-                {field.label}
-                {field.is_required && <span className="required-star"> *</span>}
-              </label>
-              {renderField(field)}
-            </div>
-          ))}
+          {fields.map(field => {
+            const state = fieldStates[String(field.id)]
+
+            if (!state?.visible) {
+              return null
+            }
+
+            const required = field.is_required || state.required
+
+            return (
+              <div className="public-field" key={field.id}>
+                <label htmlFor={field.id}>
+                  {field.label}
+                  {required && state.enabled && (
+                    <span className="required-star"> *</span>
+                  )}
+                </label>
+
+                {renderField(field, state)}
+              </div>
+            )
+          })}
 
           <button
             className="primary-btn full-btn"

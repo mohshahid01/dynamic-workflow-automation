@@ -48,6 +48,16 @@ function App() {
   const [selectedForm, setSelectedForm] = useState(null)
   const [selectedResponsesForm, setSelectedResponsesForm] = useState(null)
   const [fields, setFields] = useState([])
+  const [rules, setRules] = useState([])
+  const [editingRuleId, setEditingRuleId] = useState(null)
+  const [savingRule, setSavingRule] = useState(false)
+  const [ruleData, setRuleData] = useState({
+    trigger_field_id: '',
+    operator: 'equals',
+    comparison_value: '',
+    target_field_id: '',
+    action: 'show',
+  })
   const [builderLoading, setBuilderLoading] = useState(false)
   const [addingField, setAddingField] = useState(false)
   const [shareLinks, setShareLinks] = useState([])
@@ -189,6 +199,8 @@ function App() {
   async function openBuilder(form) {
     setSelectedForm(form)
     setFields([])
+    setRules([])
+    setEditingRuleId(null)
     setError('')
     setSuccess('')
     setBuilderLoading(true)
@@ -207,6 +219,13 @@ function App() {
            )
 
        setShareLinks(links)
+
+       const existingRules = await apiRequest(
+         `/forms/${form.id}/rules`,
+         {},
+         token,
+       )
+       setRules(existingRules)
     } catch (err) {
       setError(err.message)
     } finally {
@@ -217,6 +236,8 @@ function App() {
   function closeBuilder() {
     setSelectedForm(null)
     setFields([])
+    setRules([])
+    setEditingRuleId(null)
     setError('')
     setSuccess('')
     setShareLinks([])
@@ -314,6 +335,117 @@ async function copyShareUrl(slug) {
     setError('Could not copy URL. Please copy it manually: ' + url)
   }
 }
+
+  function resetRuleEditor() {
+    setEditingRuleId(null)
+    setRuleData({
+      trigger_field_id: '',
+      operator: 'equals',
+      comparison_value: '',
+      target_field_id: '',
+      action: 'show',
+    })
+  }
+
+  function editRule(rule) {
+    setEditingRuleId(rule.id)
+    setRuleData({
+      trigger_field_id: rule.trigger_field_id,
+      operator: rule.operator,
+      comparison_value: rule.comparison_value || '',
+      target_field_id: rule.target_field_id,
+      action: rule.action,
+    })
+    setError('')
+    setSuccess('')
+  }
+
+  async function saveRule(event) {
+    event.preventDefault()
+
+    if (!selectedForm) return
+
+    if (!ruleData.trigger_field_id || !ruleData.target_field_id) {
+      setError('Select both trigger and target fields.')
+      return
+    }
+
+    if (ruleData.trigger_field_id === ruleData.target_field_id) {
+      setError('Trigger and target fields must be different.')
+      return
+    }
+
+    if (
+      ruleData.operator !== 'is_empty' &&
+      !ruleData.comparison_value.trim()
+    ) {
+      setError('Enter a comparison value for this condition.')
+      return
+    }
+
+    setSavingRule(true)
+    setError('')
+    setSuccess('')
+
+    try {
+      const payload = {
+        ...ruleData,
+        comparison_value:
+          ruleData.operator === 'is_empty'
+            ? ''
+            : ruleData.comparison_value.trim(),
+      }
+
+      const saved = await apiRequest(
+        editingRuleId
+          ? `/forms/${selectedForm.id}/rules/${editingRuleId}`
+          : `/forms/${selectedForm.id}/rules`,
+        {
+          method: editingRuleId ? 'PUT' : 'POST',
+          body: JSON.stringify(payload),
+        },
+        token,
+      )
+
+      setRules(current =>
+        editingRuleId
+          ? current.map(rule => rule.id === saved.id ? saved : rule)
+          : [...current, saved]
+      )
+
+      resetRuleEditor()
+      setSuccess(editingRuleId ? 'Conditional rule updated.' : 'Conditional rule created.')
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setSavingRule(false)
+    }
+  }
+
+  async function removeRule(ruleId) {
+    if (!window.confirm('Delete this conditional rule?')) return
+
+    setError('')
+    setSuccess('')
+
+    try {
+      await apiRequest(
+        `/forms/${selectedForm.id}/rules/${ruleId}`,
+        { method: 'DELETE' },
+        token,
+      )
+
+      setRules(current => current.filter(rule => rule.id !== ruleId))
+
+      if (editingRuleId === ruleId) {
+        resetRuleEditor()
+      }
+
+      setSuccess('Conditional rule deleted.')
+    } catch (err) {
+      setError(err.message)
+    }
+  }
 
   async function addField(event) {
     event.preventDefault()
@@ -426,13 +558,14 @@ async function copyShareUrl(slug) {
     setSuccess('')
   }
 
-  if (!token) {
   const publicPath = window.location.pathname
+  const publicMatch = publicPath.match(/^\/public\/([^/]+)\/?$/)
 
-  if (publicPath.startsWith('/public/')) {
-    const slug = publicPath.split('/')[2]
-    return <PublicForm slug={slug} />
+  if (publicMatch) {
+    return <PublicForm slug={decodeURIComponent(publicMatch[1])} />
   }
+
+  if (!token) {
     return (
       <main className="auth-page">
         <section className="auth-card">
@@ -653,6 +786,206 @@ async function copyShareUrl(slug) {
     </div>
   ))}
 </section>
+
+            <section className="panel rule-panel">
+              <div className="section-heading">
+                <div>
+                  <h2>Conditional Logic</h2>
+                  <span className="field-hint">
+                    Control field visibility, availability and requirements.
+                  </span>
+                </div>
+                <strong>{rules.length} rule{rules.length === 1 ? '' : 's'}</strong>
+              </div>
+
+              {fields.length < 2 ? (
+                <p className="empty-state">
+                  Add at least two fields before creating conditional rules.
+                </p>
+              ) : (
+                <form onSubmit={saveRule} className="rule-form">
+                  <label>
+                    When this field changes
+                    <select
+                      required
+                      value={ruleData.trigger_field_id}
+                      onChange={e => setRuleData({
+                        ...ruleData,
+                        trigger_field_id: e.target.value,
+                      })}
+                    >
+                      <option value="">Select trigger field</option>
+                      {fields.map(field => (
+                        <option key={field.id} value={field.id}>
+                          {field.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label>
+                    Condition
+                    <select
+                      value={ruleData.operator}
+                      onChange={e => setRuleData({
+                        ...ruleData,
+                        operator: e.target.value,
+                        comparison_value: e.target.value === 'is_empty'
+                          ? ''
+                          : ruleData.comparison_value,
+                      })}
+                    >
+                      <option value="equals">Equals</option>
+                      <option value="not_equals">Does not equal</option>
+                      <option value="contains">Contains</option>
+                      <option value="greater_than">Greater than</option>
+                      <option value="less_than">Less than</option>
+                      <option value="is_empty">Is empty</option>
+                    </select>
+                  </label>
+
+                  {ruleData.operator !== 'is_empty' && (
+                    <label>
+                      Comparison value
+                      <input
+                        required
+                        maxLength={1000}
+                        value={ruleData.comparison_value}
+                        onChange={e => setRuleData({
+                          ...ruleData,
+                          comparison_value: e.target.value,
+                        })}
+                        placeholder={
+                          ruleData.operator === 'greater_than' ||
+                          ruleData.operator === 'less_than'
+                            ? 'Enter a number'
+                            : 'Enter comparison value'
+                        }
+                        type={
+                          ruleData.operator === 'greater_than' ||
+                          ruleData.operator === 'less_than'
+                            ? 'number'
+                            : 'text'
+                        }
+                        step="any"
+                      />
+                    </label>
+                  )}
+
+                  <label>
+                    Apply action to
+                    <select
+                      required
+                      value={ruleData.target_field_id}
+                      onChange={e => setRuleData({
+                        ...ruleData,
+                        target_field_id: e.target.value,
+                      })}
+                    >
+                      <option value="">Select target field</option>
+                      {fields
+                        .filter(field => field.id !== ruleData.trigger_field_id)
+                        .map(field => (
+                          <option key={field.id} value={field.id}>
+                            {field.label}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+
+                  <label>
+                    Action
+                    <select
+                      value={ruleData.action}
+                      onChange={e => setRuleData({
+                        ...ruleData,
+                        action: e.target.value,
+                      })}
+                    >
+                      <option value="show">Show field</option>
+                      <option value="hide">Hide field</option>
+                      <option value="enable">Enable field</option>
+                      <option value="disable">Disable field</option>
+                      <option value="require">Make field required</option>
+                    </select>
+                  </label>
+
+                  <div className="form-actions">
+                    {editingRuleId && (
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        onClick={resetRuleEditor}
+                      >
+                        Cancel edit
+                      </button>
+                    )}
+
+                    <button
+                      className="primary-btn"
+                      disabled={savingRule}
+                    >
+                      {savingRule
+                        ? 'Saving...'
+                        : editingRuleId
+                          ? 'Update rule'
+                          : 'Add rule'}
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <h3>Existing rules</h3>
+
+              {rules.length === 0 ? (
+                <p className="empty-state">No conditional rules created yet.</p>
+              ) : (
+                rules.map(rule => {
+                  const trigger = fields.find(
+                    field => field.id === rule.trigger_field_id
+                  )
+                  const target = fields.find(
+                    field => field.id === rule.target_field_id
+                  )
+
+                  return (
+                    <article className="field-card" key={rule.id}>
+                      <div className="field-card-info">
+                        <strong>
+                          {trigger?.label || 'Unknown field'}
+                          {' → '}
+                          {target?.label || 'Unknown field'}
+                        </strong>
+                        <span>
+                          {rule.operator.replaceAll('_', ' ')}
+                          {rule.operator !== 'is_empty'
+                            ? ` "${rule.comparison_value}"`
+                            : ''}
+                          {' · '}
+                          {rule.action.replaceAll('_', ' ')}
+                        </span>
+                      </div>
+
+                      <div className="field-actions">
+                        <button
+                          type="button"
+                          onClick={() => editRule(rule)}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="delete-field"
+                          onClick={() => removeRule(rule.id)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </article>
+                  )
+                })
+              )}
+            </section>
 
             <div className="builder-layout">
               <section className="panel builder-panel">

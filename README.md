@@ -43,12 +43,16 @@ Users can generate public sharing links, collect submissions, and review submitt
 - Equals and Not Equals.
 - Contains.
 - Greater Than and Less Than.
-- Show, Hide, Enable, and Disable actions.
+- Is Empty.
+- Show, Hide, Enable, Disable, and Require actions.
+- Create, update, and delete conditional rules.
 
 ### Responses Dashboard
 - View submitted responses.
 - Browse individual submissions.
 - Review answers and submission timestamps.
+- View submission analytics and seven-day activity.
+- Export submission data to CSV.
 
 ## 3. Technology Stack
 
@@ -153,6 +157,10 @@ Open another terminal:
 
 Open the local URL displayed by Vite.
 
+Public forms can be accessed through their generated sharing URL. The frontend public route uses:
+
+    http://127.0.0.1:5173/public/<slug>
+
 ## 9. Production Build
 
 Create the frontend production build:
@@ -198,6 +206,8 @@ All endpoints are served through the FastAPI backend.
 | PATCH | /forms/{form_id}/reorder-fields | Reorder fields |
 | GET | /forms/{form_id}/rules | List conditional rules |
 | POST | /forms/{form_id}/rules | Create a rule |
+| PUT | /forms/{form_id}/rules/{rule_id} | Update a rule |
+| DELETE | /forms/{form_id}/rules/{rule_id} | Delete a rule |
 
 ### Sharing and Submissions
 
@@ -243,8 +253,7 @@ Never commit your actual .env file or expose secret keys.
 
 ## 13. Future Improvements
 
-- Response export to CSV or Excel.
-- Advanced response analytics.
+- Excel response export.
 - Docker deployment.
 - CI/CD automation.
 - Production deployment and monitoring.

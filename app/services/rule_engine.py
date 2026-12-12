@@ -1,4 +1,3 @@
-
 from collections import defaultdict
 from uuid import UUID
 
@@ -14,6 +13,9 @@ def is_empty(value) -> bool:
 def evaluate_condition(trigger_value, operator: str, comparison_value: str) -> bool:
     """Evaluate one conditional rule against its trigger answer."""
 
+    if operator == "is_empty":
+        return is_empty(trigger_value)
+
     if is_empty(trigger_value):
         return False
 
@@ -26,7 +28,6 @@ def evaluate_condition(trigger_value, operator: str, comparison_value: str) -> b
     if operator == "contains":
         if isinstance(trigger_value, list):
             return comparison_value in trigger_value
-
         return comparison_value in str(trigger_value)
 
     if operator in {"greater_than", "less_than"}:
@@ -38,10 +39,7 @@ def evaluate_condition(trigger_value, operator: str, comparison_value: str) -> b
                 "Numeric conditional rules require numeric trigger values"
             )
 
-        if operator == "greater_than":
-            return actual > expected
-
-        return actual < expected
+        return actual > expected if operator == "greater_than" else actual < expected
 
     raise ValueError(f"Unsupported conditional operator: {operator}")
 
@@ -51,20 +49,13 @@ def evaluate_field_states(
     rules: list,
     answers: dict[UUID, object],
 ) -> dict[UUID, dict[str, bool]]:
-    """
-    Determine visibility and enabled state for every field.
-
-    Rules:
-    - SHOW: if a target has show rules, at least one must match.
-    - HIDE: any matching hide rule hides the target.
-    - ENABLE: if a target has enable rules, at least one must match.
-    - DISABLE: any matching disable rule disables the target.
-    """
+    """Determine visibility, enabled, and required state for every field."""
 
     states = {
         field_id: {
             "visible": True,
             "enabled": True,
+            "required": False,
         }
         for field_id in field_ids
     }
@@ -82,44 +73,35 @@ def evaluate_field_states(
         matched_rules = []
 
         for rule in target_rules:
-            trigger_value = answers.get(rule.trigger_field_id)
-
-            matched = evaluate_condition(
-                trigger_value,
+            if evaluate_condition(
+                answers.get(rule.trigger_field_id),
                 rule.operator,
                 rule.comparison_value,
-            )
-
-            if matched:
+            ):
                 matched_rules.append(rule)
 
-        show_rules = [
-            rule for rule in target_rules if rule.action == "show"
-        ]
-        hide_rules = [
-            rule for rule in target_rules if rule.action == "hide"
-        ]
-        enable_rules = [
-            rule for rule in target_rules if rule.action == "enable"
-        ]
-        disable_rules = [
-            rule for rule in target_rules if rule.action == "disable"
-        ]
-
-        if show_rules:
-            states[target_id]["visible"] = any(
-                rule in matched_rules for rule in show_rules
+        def has_action(action):
+            return any(
+                rule.action == action and rule in matched_rules
+                for rule in target_rules
             )
 
-        if any(rule in matched_rules for rule in hide_rules):
+        show_rules = [r for r in target_rules if r.action == "show"]
+        enable_rules = [r for r in target_rules if r.action == "enable"]
+
+        if show_rules:
+            states[target_id]["visible"] = has_action("show")
+
+        if has_action("hide"):
             states[target_id]["visible"] = False
 
         if enable_rules:
-            states[target_id]["enabled"] = any(
-                rule in matched_rules for rule in enable_rules
-            )
+            states[target_id]["enabled"] = has_action("enable")
 
-        if any(rule in matched_rules for rule in disable_rules):
+        if has_action("disable"):
             states[target_id]["enabled"] = False
+
+        if has_action("require"):
+            states[target_id]["required"] = True
 
     return states

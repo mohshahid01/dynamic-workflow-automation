@@ -8,6 +8,7 @@ from app.models.user import User
 from app.models.form import Form
 from app.models.form_version import FormVersion
 from app.models.field import Field
+from app.models.conditional_rule import ConditionalRule
 from app.models.share_link import ShareLink
 from app.models.response_value import ResponseValue
 from app.schemas.field import FieldResponse
@@ -48,12 +49,31 @@ def retrieve_public_form(
     version = link.form_version
     form = version.form
 
+    fields = sorted(
+        version.fields,
+        key=lambda field: field.display_order,
+    )
+
+    field_ids = [field.id for field in fields]
+
+    rules = []
+    if field_ids:
+        rules = db.scalars(
+            select(ConditionalRule)
+            .where(
+                ConditionalRule.trigger_field_id.in_(field_ids),
+                ConditionalRule.target_field_id.in_(field_ids),
+            )
+            .order_by(ConditionalRule.id)
+        ).all()
+
     return {
         "form_id": form.id,
         "title": form.title,
         "description": form.description,
         "version_number": version.version_number,
-        "fields": sorted(version.fields, key=lambda field: field.display_order),
+        "fields": fields,
+        "rules": rules,
     }
 
 

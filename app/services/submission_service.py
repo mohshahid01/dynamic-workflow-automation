@@ -353,7 +353,7 @@ def submit_public_form(
             continue
 
         # Required validation.
-        if field.is_required and empty:
+        if (field.is_required or state.get('required', False)) and empty:
             raise ValueError(
                 f"{field.label} is required"
             )
